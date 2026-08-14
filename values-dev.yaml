@@ -2,7 +2,7 @@
 app:
   replicaCount: 1
   image:
-    tag: "main" # CI rewrites this line on every push to main
+    tag: "42428d5" # CI rewrites this line on every push to main
   service:
     type: ClusterIP
   resources:
