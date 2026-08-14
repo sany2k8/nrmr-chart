@@ -37,8 +37,14 @@ app:
       cpu: 300m
       memory: 256Mi
 
-  # -- Probes (step 13). Liveness hits /api/health, which touches NO dependency.
+  # -- Port the container listens on. Change this for an app that is not this one.
+  containerPort: 3000
+
+  # -- Probes (step 13). Liveness hits this path, which must touch NO dependency:
+  #    if the probe queries the database, a slow database looks like a dead app
+  #    and Kubernetes restarts perfectly healthy pods.
   probes:
+    path: /api/health
     startup:
       enabled: true
       failureThreshold: 30

@@ -2,6 +2,22 @@
 
 Helm chart for deploying the full [node-react-mongo-redis](https://github.com/sany2k8/node-react-mongo-redis) stack to Kubernetes in one release: Express + React app, MongoDB, Redis, credentials, database seeding, health probes, and optional autoscaling.
 
+## How this repo is used
+
+**This repo is ArgoCD's source of truth — committing here is deploying.** The
+[argocd-bootstrap](https://github.com/sany2k8/argocd-bootstrap) repo holds an `Application`
+that watches this repo and keeps namespace `nrmr-dev` matching `values-dev.yaml`. Nobody runs
+`helm upgrade` against that namespace.
+
+Two rules follow from that:
+
+- **Do not `helm install` into a namespace ArgoCD manages.** You would get a second, parallel
+  release: `nrmr-app` alongside ArgoCD's `nrmr-dev-app`, two MongoDBs, two Redises. The manual
+  commands below are for a throwaway namespace, to test the chart in isolation.
+- **`app.image.tag` in `values-dev.yaml` is machine-written.** CI in the application repo
+  rewrites that line on every push to `main` and commits it here. Hand edits get overwritten
+  on the next build; to pin a version deliberately, change it in CI.
+
 ## What gets deployed
 
 | Component | Kind | Notes |
@@ -54,6 +70,8 @@ After install, Helm prints post-install notes (`helm get notes nrmr -n nrmr`) wi
 
 ## Environment profiles
 
+*Reminder: `nrmr-dev` is ArgoCD's. Use a scratch namespace for the commands below.*
+
 Two value overlays ship with the chart:
 
 | Profile | File | Use case |
@@ -62,11 +80,12 @@ Two value overlays ship with the chart:
 | **Production** | `values-prod.yaml` | 3 replicas, persistent storage, HPA, pod anti-affinity, NodePort |
 
 ```bash
-# Development
-helm upgrade --install nrmr . -n nrmr-dev -f values-dev.yaml --create-namespace
+# Try the dev overlay in a throwaway namespace (NOT nrmr-dev, ArgoCD owns that)
+helm upgrade --install nrmr . -n nrmr-test -f values-dev.yaml --create-namespace
+helm uninstall nrmr -n nrmr-test && kubectl delete ns nrmr-test
 
-# Production
-helm upgrade --install nrmr-prod . -n nrmr-prod -f values-prod.yaml --create-namespace --wait
+# Production, once it is a second ArgoCD Application: commit values-prod.yaml
+# and let ArgoCD apply it, rather than running helm yourself.
 ```
 
 ## Configuration
@@ -269,6 +288,33 @@ sequenceDiagram
     ├── tests/test-connection.yaml
     ├── _helpers.tpl
     └── NOTES.txt
+```
+
+## Using this chart as a template
+
+This repo is a GitHub template — *Use this template* gives you a working chart for a new app
+rather than a `helm create` skeleton to fill in. What to change afterwards:
+
+| Change | Where |
+|---|---|
+| Chart name and description | `Chart.yaml` (`name`, `description`), and the `nrmr.*` helper names in `templates/_helpers.tpl` |
+| Image | `app.image.repository` in `values.yaml` |
+| Port the container listens on | `app.containerPort` |
+| Probe path | `app.probes.path` — must be an endpoint that touches **no** database, or a slow dependency will look like a dead app and Kubernetes will restart healthy pods |
+| Dependencies | `templates/mongodb.yaml` / `templates/redis.yaml` — delete what the app does not need, or set `mongodb.enabled` / `redis.enabled` to `false` |
+| Seeding | `templates/seed-job.yaml` is MongoDB-specific; replace the command or set `seedJob.enabled: false` |
+| Smoke test | `templates/tests/test-connection.yaml` curls this app's `/api/*` endpoints — point it at yours |
+| Post-install notes | `templates/NOTES.txt` mentions the same endpoints |
+| Environment overlays | `values-dev.yaml`, `values-prod.yaml` |
+
+Everything else — labels, service discovery, the ConfigMap/Secret wiring, rolling-update
+strategy, HPA, checksum-triggered restarts — is driven by the release name and needs no edits.
+
+Sanity-check a fresh copy before wiring ArgoCD to it:
+
+```bash
+helm lint . -f values-dev.yaml
+helm template myapp-dev . -f values-dev.yaml | less
 ```
 
 ## Related links
